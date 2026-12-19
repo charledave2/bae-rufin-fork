@@ -38,7 +38,7 @@ mod pcloud_tests {
                     "name": "Music",
                     "isfolder": true,
                     "contents": [
-                        {"name": "Track One.flac", "isfolder": false, "size": 2048, "fileid": 41, "hash": 5380817599554757000, "modified": "Wed, 02 Oct 2013 13:23:19 +0000"},
+                        {"name": "Track One.flac", "isfolder": false, "size": 2048, "fileid": 41, "hash": 5380817599554757000u64, "modified": "Wed, 02 Oct 2013 13:23:19 +0000"},
                         {"name": "Albums", "isfolder": true, "folderid": 42}
                     ]
                 }

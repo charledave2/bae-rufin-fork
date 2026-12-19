@@ -174,7 +174,6 @@ internal fun SourceSetupScreen(model: RufinConnection, onClose: () -> Unit, sour
                                     Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
                                         setup.pcloudFolders.forEach { folder ->
                                             ListItem(
-                                                headlineContent = { Text(folder.name) },
                                                 supportingContent = { Text(folder.path) },
                                                 leadingContent = {
                                                     Checkbox(folder.path in form.selectedPcloudFolders,
@@ -184,7 +183,7 @@ internal fun SourceSetupScreen(model: RufinConnection, onClose: () -> Unit, sour
                                                     IconButton(onClick = { setup.openPcloudFolder(folder) }, enabled = !setup.working) {
                                                         RufinIcon("rufin-go-next-symbolic", translate("Open folder"))
                                                     }
-                                                })
+                                                }) { Text(folder.name) }
                                         }
                                     }
                                 }
