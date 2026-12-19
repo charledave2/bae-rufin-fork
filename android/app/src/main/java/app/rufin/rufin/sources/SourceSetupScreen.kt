@@ -71,6 +71,7 @@ internal fun SourceSetupScreen(model: RufinConnection, onClose: () -> Unit, sour
         "plex" -> sourceId != null || setup.authorized && setup.choices.isNotEmpty()
         "emby" -> form.manualEmby && form.url.isNotBlank() && form.username.isNotBlank()
             || setup.authorized && setup.choices.isNotEmpty() || sourceId != null
+        "pcloud" -> form.name.isNotBlank() && (sourceId != null || setup.pcloudSignedIn)
         "peer" -> form.name.isNotBlank()
         // A server needs its address and a username, or an API key in the username's place.
         "jellyfin", "navidrome", "subsonic" -> setup.authorized || form.url.isNotBlank() &&
@@ -146,11 +147,59 @@ internal fun SourceSetupScreen(model: RufinConnection, onClose: () -> Unit, sour
                         SourceSwitch("Verify server certificate", !form.trustInvalidCertificate, { form.trustInvalidCertificate = !it }, !setup.working)
                     } }
                     "plex" -> item { PlexSourceForm(setup, sourceId != null, browser) }
+                    "pcloud" -> item {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(translate("Sign in to browse your pCloud music folders."), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            OutlinedButton({ setup.pcloudLogin(browser) }, enabled = !setup.working,
+                                colors = settingsButtonColors()) {
+                                Text(translate(if (setup.pcloudSignedIn) "Sign in to another pCloud account" else "Sign in with pCloud"))
+                            }
+                            if (setup.pcloudOAuthPending) {
+                                Text(translate("Complete pCloud sign-in in your browser."))
+                                TextButton(setup::cancelAuthorization) { Text(translate("Cancel sign-in")) }
+                            }
+                            if (setup.pcloudSignedIn || sourceId != null) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedButton(setup::showPcloudFolders,
+                                        enabled = !setup.working && setup.pcloudSignedIn, colors = settingsButtonColors()) {
+                                        Text(translate("Browse folders"))
+                                    }
+                                    setup.pcloudFolderStack.lastOrNull()?.let { Text(it.path, style = MaterialTheme.typography.bodySmall) }
+                                }
+                                if (setup.pcloudFolderStack.size > 1) {
+                                    TextButton(setup::upPcloudFolder, enabled = !setup.working) { Text(translate("Up one folder")) }
+                                }
+                                if (setup.pcloudFolderStack.isNotEmpty()) {
+                                    if (setup.pcloudFolders.isEmpty()) Text(translate("No folders here."), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                                        setup.pcloudFolders.forEach { folder ->
+                                            ListItem(
+                                                headlineContent = { Text(folder.name) },
+                                                supportingContent = { Text(folder.path) },
+                                                leadingContent = {
+                                                    Checkbox(folder.path in form.selectedPcloudFolders,
+                                                        { form.togglePcloudFolder(folder.path) }, enabled = !setup.working)
+                                                },
+                                                trailingContent = {
+                                                    IconButton(onClick = { setup.openPcloudFolder(folder) }, enabled = !setup.working) {
+                                                        RufinIcon("rufin-go-next-symbolic", translate("Open folder"))
+                                                    }
+                                                })
+                                        }
+                                    }
+                                }
+                                Text(translate("Selected music folders"), style = MaterialTheme.typography.titleSmall)
+                                if (form.selectedPcloudFolders.isEmpty()) {
+                                    Text(translate("No specific folders selected"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                } else form.selectedPcloudFolders.forEach { path -> Text(path) }
+                            }
+                        }
+                    }
                     "webdav", "smb" -> item { FileSourceForm(setup, sourceId != null, browser) }
                 }
                 item { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     setup.code?.let { code -> Text(code, style = MaterialTheme.typography.headlineLarge) }
-                    setup.browserUrl?.takeUnless { setup.authorized || setup.choosingProfiles }?.let { url ->
+                    setup.browserUrl?.takeUnless { form.kind == "pcloud" || setup.authorized || setup.choosingProfiles }?.let { url ->
                         Text(translate("Complete sign-in in your browser"))
                         TextButton({ browser(url) }) { RufinIcon("rufin-external-link-symbolic", null); Spacer(Modifier.width(8.dp)); Text(translate("Sign In in Browser")) }
                     }

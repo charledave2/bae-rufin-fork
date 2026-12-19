@@ -9,12 +9,124 @@ use reqwest::{
     Client, Method, Response, StatusCode,
     header::{self, HeaderMap, HeaderName, HeaderValue},
 };
+use serde::Deserialize;
 use tokio::io::BufReader;
 use tokio_util::io::{ReaderStream, StreamReader};
 use url::Url;
 
 use super::dav;
 use crate::{SourceError, SourceResult};
+
+#[cfg(test)]
+mod pcloud_tests {
+    use super::*;
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{header, method, path, query_param},
+    };
+
+    #[tokio::test]
+    async fn pcloud_lists_authenticated_folder_contents_as_file_entries() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/listfolder"))
+            .and(query_param("path", "/Music"))
+            .and(header("authorization", "Bearer test-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "result": 0,
+                "metadata": {
+                    "name": "Music",
+                    "isfolder": true,
+                    "contents": [
+                        {"name": "Track One.flac", "isfolder": false, "size": 2048, "fileid": 41, "hash": 5380817599554757000, "modified": "Wed, 02 Oct 2013 13:23:19 +0000"},
+                        {"name": "Albums", "isfolder": true, "folderid": 42}
+                    ]
+                }
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/stat"))
+            .and(query_param("path", "/Music"))
+            .and(header("authorization", "Bearer test-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "result": 0,
+                "metadata": {"name": "Music", "isfolder": true, "folderid": 40}
+            })))
+            .mount(&server)
+            .await;
+
+        let mut client = WebDavClient::new(
+            Url::parse("https://pcloud.invalid/").unwrap(),
+            Authentication::Anonymous,
+            HeaderMap::new(),
+            false,
+            None,
+        )
+        .unwrap();
+        client.pcloud = Some(PCloudApi {
+            base_url: Url::parse(&format!("{}/", server.uri())).unwrap(),
+            token: "test-token".into(),
+        });
+        let folder = client.root().join("Music/").unwrap();
+        let mut entries = Vec::new();
+        client
+            .list(&folder, 1, |entry| {
+                entries.push(entry);
+                std::future::ready(Ok(()))
+            })
+            .await
+            .unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].size, Some(2048));
+        assert_eq!(entries[0].native_id.as_deref(), Some("pcloud:41"));
+        assert_eq!(entries[0].etag.as_deref(), Some("5380817599554757000"));
+        assert!(entries[0].modified.is_some());
+        assert_eq!(
+            entries[0].href,
+            "https://pcloud.invalid/Music/Track%20One.flac"
+        );
+        assert!(entries[1].directory);
+        let stat = client.stat(&folder).await.unwrap();
+        assert!(stat.directory);
+        assert_eq!(stat.href, folder.as_str());
+    }
+
+    #[tokio::test]
+    async fn pcloud_requests_an_authenticated_download_link() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/getfilelink"))
+            .and(query_param("path", "/Music/Track One.flac"))
+            .and(header("authorization", "Bearer test-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "result": 0,
+                "hosts": ["c63.pcloud.com"],
+                "path": "/hash/Track%20One.flac"
+            })))
+            .mount(&server)
+            .await;
+
+        let mut client = WebDavClient::new(
+            Url::parse("https://pcloud.invalid/").unwrap(),
+            Authentication::Anonymous,
+            HeaderMap::new(),
+            false,
+            None,
+        )
+        .unwrap();
+        client.pcloud = Some(PCloudApi {
+            base_url: Url::parse(&format!("{}/", server.uri())).unwrap(),
+            token: "test-token".into(),
+        });
+        let link = client
+            .pcloud_stream_link("/Music/Track One.flac")
+            .await
+            .unwrap();
+        assert_eq!(link.hosts, ["c63.pcloud.com"]);
+        assert_eq!(link.path, "/hash/Track%20One.flac");
+    }
+}
 
 pub(crate) fn custom_headers(values: &[crate::FileHeader]) -> SourceResult<HeaderMap> {
     let mut headers = HeaderMap::new();
@@ -27,6 +139,35 @@ pub(crate) fn custom_headers(values: &[crate::FileHeader]) -> SourceResult<Heade
         );
     }
     Ok(headers)
+}
+
+fn valid_pcloud_content_host(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    (host == "pcloud.com" || host.ends_with(".pcloud.com"))
+        && host.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'.' || byte == b'-'
+        })
+}
+
+fn json_id(value: serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(value) => value,
+        serde_json::Value::Number(value) => value.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn map_status(status: StatusCode, message: &str) -> SourceError {
+    match status {
+        StatusCode::NOT_FOUND => SourceError::NotFound,
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+            SourceError::Auth("pCloud access token was rejected".into())
+        }
+        status => SourceError::Server {
+            status: status.as_u16(),
+            message: message.into(),
+        },
+    }
 }
 
 pub(crate) enum Authentication {
@@ -42,6 +183,51 @@ pub(crate) struct WebDavClient {
     headers: HeaderMap,
     digest: Mutex<Option<WwwAuthenticateHeader>>,
     failed: AtomicBool,
+    pcloud: Option<PCloudApi>,
+}
+
+struct PCloudApi {
+    base_url: Url,
+    token: String,
+}
+
+#[derive(Deserialize)]
+struct PCloudResponse {
+    result: i32,
+    #[serde(default)]
+    error: Option<String>,
+    #[serde(default)]
+    metadata: Option<PCloudMetadata>,
+}
+
+#[derive(Deserialize)]
+struct PCloudMetadata {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    isfolder: bool,
+    #[serde(default)]
+    size: Option<u64>,
+    #[serde(default)]
+    modified: Option<serde_json::Value>,
+    #[serde(default)]
+    hash: Option<serde_json::Value>,
+    #[serde(default)]
+    fileid: Option<serde_json::Value>,
+    #[serde(default)]
+    folderid: Option<serde_json::Value>,
+    #[serde(default)]
+    contents: Vec<PCloudMetadata>,
+}
+
+#[derive(Deserialize)]
+struct PCloudLink {
+    result: i32,
+    #[serde(default)]
+    error: Option<String>,
+    #[serde(default)]
+    hosts: Vec<String>,
+    path: String,
 }
 
 pub(crate) enum Body<'a> {
@@ -109,7 +295,28 @@ impl WebDavClient {
             headers,
             digest: Mutex::new(None),
             failed: AtomicBool::new(false),
+            pcloud: None,
         })
+    }
+
+    pub fn pcloud(host: &str, token: String) -> SourceResult<Self> {
+        if !matches!(host, "api.pcloud.com" | "eapi.pcloud.com") {
+            return Err(SourceError::InvalidConfig(
+                "Unsupported pCloud API region".into(),
+            ));
+        }
+        let mut client = Self::new(
+            Url::parse("https://pcloud.invalid/").unwrap(),
+            Authentication::Anonymous,
+            HeaderMap::new(),
+            false,
+            None,
+        )?;
+        client.pcloud = Some(PCloudApi {
+            base_url: Url::parse(&format!("https://{host}/")).unwrap(),
+            token,
+        });
+        Ok(client)
     }
 
     pub fn root(&self) -> &Url {
@@ -153,8 +360,29 @@ impl WebDavClient {
         &self,
         url: &Url,
         depth: u8,
-        accept: impl FnMut(dav::Entry) -> F,
+        mut accept: impl FnMut(dav::Entry) -> F,
     ) -> SourceResult<()> {
+        if self.pcloud.is_some() {
+            let path = self.pcloud_path(url)?;
+            let response = if depth == 0 {
+                self.pcloud_request("stat", &path).await?
+            } else {
+                self.pcloud_request("listfolder", &path).await?
+            };
+            let metadata = response
+                .metadata
+                .ok_or_else(|| SourceError::Other("pCloud returned no file metadata".into()))?;
+            if depth == 0 {
+                let mut entry = self.pcloud_entry(url, metadata)?;
+                entry.href = url.as_str().to_owned();
+                accept(entry).await?;
+            } else {
+                for child in metadata.contents {
+                    accept(self.pcloud_entry(url, child)?).await?;
+                }
+            }
+            return Ok(());
+        }
         const PROPERTIES: &[u8] = br#"<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:o="http://owncloud.org/ns"><d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/><d:getetag/><d:resource-id/><o:id/><o:fileid/><o:permissions/></d:prop></d:propfind>"#;
         let mut headers = xml_headers();
         headers.insert(
@@ -203,6 +431,9 @@ impl WebDavClient {
 
     /// A short exclusive write lock, when the server implements DAV locking.
     pub async fn lock(&self, url: &Url, revision: Option<&str>) -> SourceResult<Option<String>> {
+        if self.pcloud.is_some() {
+            return Err(SourceError::InvalidRequest("pCloud source is read-only"));
+        }
         let mut headers = xml_headers();
         if let Some(etag) = revision.filter(|etag| etag.starts_with('"')) {
             headers.insert(header::IF_MATCH, value(etag)?);
@@ -235,6 +466,9 @@ impl WebDavClient {
     }
 
     pub async fn unlock(&self, url: &Url, token: &str) -> SourceResult<()> {
+        if self.pcloud.is_some() {
+            return Err(SourceError::InvalidRequest("pCloud source is read-only"));
+        }
         let mut headers = HeaderMap::new();
         headers.insert("Lock-Token", value(token)?);
         let response = self
@@ -254,6 +488,43 @@ impl WebDavClient {
         range: Option<(u64, u64)>,
         validator: Option<&str>,
     ) -> SourceResult<Response> {
+        if self.pcloud.is_some() {
+            let path = self.pcloud_path(url)?;
+            let link = self.pcloud_stream_link(&path).await?;
+            let host = link
+                .hosts
+                .iter()
+                .find(|host| valid_pcloud_content_host(host))
+                .ok_or_else(|| SourceError::Other("pCloud returned no valid stream host".into()))?;
+            let target = if link.path.starts_with("https://") {
+                Url::parse(&link.path).map_err(network_error)?
+            } else {
+                Url::parse(&format!("https://{host}/"))
+                    .and_then(|base| base.join(&link.path))
+                    .map_err(network_error)?
+            };
+            if target.scheme() != "https"
+                || target
+                    .host_str()
+                    .is_none_or(|host| !valid_pcloud_content_host(host))
+            {
+                return Err(SourceError::Other(
+                    "pCloud returned an unsafe stream URL".into(),
+                ));
+            }
+            let mut request = self.http.get(target);
+            if let Some((start, end)) = range {
+                request = request.header(header::RANGE, format!("bytes={start}-{end}"));
+            }
+            let response = request.send().await.map_err(network_error)?;
+            if response.status().is_success() || response.status() == StatusCode::PARTIAL_CONTENT {
+                return Ok(response);
+            }
+            return Err(map_status(
+                response.status(),
+                "pCloud stream could not be read",
+            ));
+        }
         let mut headers = HeaderMap::new();
         headers.insert(
             header::ACCEPT_ENCODING,
@@ -268,7 +539,141 @@ impl WebDavClient {
         self.request(Method::GET, url, headers, Body::Empty).await
     }
 
+    fn pcloud_path(&self, url: &Url) -> SourceResult<String> {
+        self.resolve_href(&self.root, url.as_str())?;
+        let path = url
+            .path()
+            .strip_prefix(self.root.path())
+            .ok_or(SourceError::NotFound)?;
+        let decoded = percent_encoding::percent_decode_str(path)
+            .decode_utf8()
+            .map_err(|_| SourceError::NotFound)?;
+        if decoded.split('/').any(|part| matches!(part, "." | "..")) {
+            return Err(SourceError::InvalidRequest(
+                "pCloud path is outside the configured folder",
+            ));
+        }
+        Ok(if decoded.trim_matches('/').is_empty() {
+            "/".into()
+        } else {
+            format!("/{}", decoded.trim_matches('/'))
+        })
+    }
+
+    async fn pcloud_request(&self, method: &str, path: &str) -> SourceResult<PCloudResponse> {
+        let api = self.pcloud.as_ref().ok_or(SourceError::NotFound)?;
+        let endpoint = api
+            .base_url
+            .join(method)
+            .map_err(|error| SourceError::Other(error.to_string()))?;
+        let response = self
+            .http
+            .get(endpoint)
+            .query(&[("path", path)])
+            .bearer_auth(&api.token)
+            .send()
+            .await
+            .map_err(network_error)?;
+        if !response.status().is_success() {
+            return Err(map_status(response.status(), "pCloud API request failed"));
+        }
+        let response: PCloudResponse = response.json().await.map_err(network_error)?;
+        if response.result != 0 {
+            return Err(match response.result {
+                1000 | 2000 | 2003 => SourceError::Auth("pCloud access token was rejected".into()),
+                2005 => SourceError::NotFound,
+                result => SourceError::Other(
+                    response
+                        .error
+                        .unwrap_or_else(|| format!("pCloud API error {result}")),
+                ),
+            });
+        }
+        Ok(response)
+    }
+
+    fn pcloud_entry(&self, parent: &Url, metadata: PCloudMetadata) -> SourceResult<dav::Entry> {
+        let mut href = parent.clone();
+        if !metadata.name.is_empty() {
+            href.path_segments_mut()
+                .map_err(|_| SourceError::NotFound)?
+                .pop_if_empty()
+                .push(&metadata.name);
+            if metadata.isfolder {
+                href.path_segments_mut()
+                    .map_err(|_| SourceError::NotFound)?
+                    .push("");
+            }
+        }
+        let modified = metadata.modified.as_ref().and_then(|value| {
+            let modified =
+                if let Some(seconds) = value.as_i64().or_else(|| value.as_str()?.parse().ok()) {
+                    time::OffsetDateTime::from_unix_timestamp(seconds).ok()?
+                } else {
+                    time::OffsetDateTime::parse(
+                        value.as_str()?,
+                        &time::format_description::well_known::Rfc2822,
+                    )
+                    .ok()?
+                };
+            modified
+                .format(&time::format_description::well_known::Rfc2822)
+                .ok()
+        });
+        let native_id = metadata
+            .fileid
+            .or(metadata.folderid)
+            .map(|id| format!("pcloud:{}", json_id(id)))
+            .filter(|id| !id.ends_with(':'));
+        Ok(dav::Entry {
+            href: href.into(),
+            directory: metadata.isfolder,
+            size: metadata.size,
+            modified,
+            etag: metadata.hash.map(json_id),
+            native_id,
+            ..dav::Entry::default()
+        })
+    }
+
+    async fn pcloud_stream_link(&self, path: &str) -> SourceResult<PCloudLink> {
+        let api = self.pcloud.as_ref().ok_or(SourceError::NotFound)?;
+        let endpoint = api
+            .base_url
+            .join("getfilelink")
+            .map_err(|error| SourceError::Other(error.to_string()))?;
+        let response = self
+            .http
+            .get(endpoint)
+            .query(&[("path", path)])
+            .bearer_auth(&api.token)
+            .send()
+            .await
+            .map_err(network_error)?;
+        if !response.status().is_success() {
+            return Err(map_status(
+                response.status(),
+                "pCloud stream link request failed",
+            ));
+        }
+        let link: PCloudLink = response.json().await.map_err(network_error)?;
+        if link.result != 0 {
+            return Err(match link.result {
+                1000 | 2000 | 2003 => SourceError::Auth("pCloud access token was rejected".into()),
+                2009 => SourceError::NotFound,
+                _ => SourceError::Other(
+                    link.error
+                        .unwrap_or_else(|| "pCloud stream link request failed".into()),
+                ),
+            });
+        }
+        Ok(link)
+    }
+
     pub async fn upload(&self, url: &Url, file: &Path, create_only: bool) -> SourceResult<()> {
+        if self.pcloud.is_some() {
+            return Err(SourceError::InvalidRequest("pCloud source is read-only"));
+        }
         let mut headers = HeaderMap::new();
         if create_only {
             headers.insert(header::IF_NONE_MATCH, HeaderValue::from_static("*"));
@@ -289,6 +694,9 @@ impl WebDavClient {
         overwrite: bool,
         condition: Option<&str>,
     ) -> SourceResult<()> {
+        if self.pcloud.is_some() {
+            return Err(SourceError::InvalidRequest("pCloud source is read-only"));
+        }
         self.resolve_href(&self.root, to.as_str())?;
         let mut headers = HeaderMap::new();
         headers.insert("Destination", value(to.as_str())?);
@@ -312,6 +720,9 @@ impl WebDavClient {
 
     /// Creates a collection; one already there is left as it is.
     pub async fn create_collection(&self, url: &Url) -> SourceResult<()> {
+        if self.pcloud.is_some() {
+            return Err(SourceError::InvalidRequest("pCloud source is read-only"));
+        }
         let response = self
             .request(
                 Method::from_bytes(b"MKCOL").unwrap(),
@@ -327,6 +738,9 @@ impl WebDavClient {
     }
 
     pub async fn remove(&self, url: &Url) -> SourceResult<()> {
+        if self.pcloud.is_some() {
+            return Err(SourceError::InvalidRequest("pCloud source is read-only"));
+        }
         let response = self
             .request(Method::DELETE, url, HeaderMap::new(), Body::Empty)
             .await?;

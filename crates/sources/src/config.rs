@@ -68,6 +68,11 @@ pub enum SourceSetup {
         settings: crate::FileSourceSettings,
         credentials: crate::FileCredentials,
     },
+    PCloud {
+        name: String,
+        settings: crate::FileSourceSettings,
+        credentials: crate::FileCredentials,
+    },
     Smb {
         name: String,
         settings: crate::FileSourceSettings,
@@ -212,7 +217,7 @@ impl SourceConfiguration {
                     .ok()?
                     .base_url
             }
-            "smb" | "webdav" => {
+            "smb" | "webdav" | "pcloud" => {
                 crate::FileSourceSettings::from_configuration(self)
                     .ok()?
                     .url
@@ -306,7 +311,7 @@ impl SourceConfiguration {
     pub async fn knows_local_address(&self) -> bool {
         match self.kind.as_str() {
             "plex" => true,
-            "smb" | "webdav" => {
+            "smb" | "webdav" | "pcloud" => {
                 let Ok(settings) =
                     crate::file::remote::FileSourceSettings::from_configuration(self)
                 else {
@@ -382,7 +387,7 @@ impl SourceConfiguration {
                     },
                 })
             }
-            "smb" | "webdav" => Ok(EditableSource::Files {
+            "smb" | "webdav" | "pcloud" => Ok(EditableSource::Files {
                 source_id: self.source_id.clone(),
                 kind: self.kind.clone(),
                 name: self.name.clone(),

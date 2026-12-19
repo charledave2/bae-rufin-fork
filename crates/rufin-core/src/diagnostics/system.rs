@@ -337,6 +337,7 @@ fn library(products: &ProductHandles) -> Vec<InformationRow> {
             Some(SourceKind::Local) => "Local",
             Some(SourceKind::Webdav) => "WebDAV",
             Some(SourceKind::Smb) => "SMB",
+            Some(SourceKind::Pcloud) => "pCloud",
             Some(SourceKind::Jellyfin) => "Jellyfin",
             Some(SourceKind::Emby) => "Emby",
             Some(SourceKind::Plex) => "Plex",

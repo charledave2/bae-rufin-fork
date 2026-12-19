@@ -1110,6 +1110,9 @@ msgstr ""
 msgid "Brightness {}"
 msgstr ""
 
+msgid "Browse folders"
+msgstr ""
+
 msgid "Browse..."
 msgstr ""
 
@@ -1162,6 +1165,9 @@ msgid "Cancel download and clear downloaded items"
 msgstr ""
 
 msgid "Cancel download"
+msgstr ""
+
+msgid "Cancel sign-in"
 msgstr ""
 
 msgid "Cancel"
@@ -1481,6 +1487,9 @@ msgstr ""
 msgid "Compilation"
 msgstr ""
 
+msgid "Complete pCloud sign-in in your browser."
+msgstr ""
+
 msgid "Complete sign-in in your browser"
 msgstr ""
 
@@ -1636,6 +1645,9 @@ msgid "Core stream only"
 msgstr ""
 
 msgid "Could not load listening overview"
+msgstr ""
+
+msgid "Could not load pCloud folders"
 msgstr ""
 
 msgid "Could not load page"
@@ -3749,6 +3761,9 @@ msgstr ""
 msgid "No folders here"
 msgstr ""
 
+msgid "No folders here."
+msgstr ""
+
 msgid "No folders selected"
 msgstr ""
 
@@ -3820,6 +3835,9 @@ msgid "No source"
 msgstr ""
 
 msgid "No sources configured"
+msgstr ""
+
+msgid "No specific folders selected"
 msgstr ""
 
 msgid "No tracks here yet"
@@ -4024,6 +4042,9 @@ msgid "Open between"
 msgstr ""
 
 msgid "Open custom themes folder"
+msgstr ""
+
+msgid "Open folder"
 msgstr ""
 
 msgid "Open fullscreen player"
@@ -5256,6 +5277,9 @@ msgstr ""
 msgid "Selected items: {count}"
 msgstr ""
 
+msgid "Selected music folders"
+msgstr ""
+
 msgid "Selected"
 msgstr ""
 
@@ -5501,6 +5525,12 @@ msgid "Sign in again"
 msgstr ""
 
 msgid "Sign in to Plex first"
+msgstr ""
+
+msgid "Sign in to browse your pCloud music folders."
+msgstr ""
+
+msgid "Sign in to pCloud first"
 msgstr ""
 
 msgid "Sign in with Nextcloud"
@@ -6264,6 +6294,9 @@ msgstr ""
 msgid "Up next"
 msgstr ""
 
+msgid "Up one folder"
+msgstr ""
+
 msgid "Update check interval"
 msgstr ""
 
@@ -6701,6 +6734,18 @@ msgid "of these rules"
 msgstr ""
 
 msgid "of these"
+msgstr ""
+
+msgid "pCloud server is not allowed"
+msgstr ""
+
+msgid "pCloud sign-in could not be verified"
+msgstr ""
+
+msgid "pCloud sign-in response was incomplete"
+msgstr ""
+
+msgid "pCloud"
 msgstr ""
 
 msgid "percent"

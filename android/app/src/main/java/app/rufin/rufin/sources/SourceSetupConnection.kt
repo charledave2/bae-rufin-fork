@@ -5,11 +5,23 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.runtime.*
 import androidx.lifecycle.viewModelScope
 import app.rufin.rufin.app.RufinConnection
+import app.rufin.rufin.BuildConfig
 import app.rufin.rufin.core.*
 import app.rufin.rufin.shared.rufin_core.*
 import app.rufin.rufin.shared.sources.*
 import kotlinx.coroutines.*
 import app.rufin.rufin.ui.userMessage
+import android.net.Uri
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
+import android.util.Base64
+
+internal data class PcloudFolder(val name: String, val path: String, val folderId: Long)
+internal data class PcloudFolderPath(val folderId: Long, val path: String)
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class SourceSetupConnection(private val model: RufinConnection, val sourceId: String?) {
@@ -22,6 +34,20 @@ internal class SourceSetupConnection(private val model: RufinConnection, val sou
     private var task: Job? = null
     private var plexLan = emptyList<DiscoveredServer>()
     private var discoverySubscription: SourceDiscoverySubscription? = null
+    /** OAuth bearer credentials stay only in this short-lived setup-session memory. */
+    private var pcloudAccessToken: String? = null
+    private var pcloudOAuthState: String? = null
+    private var pcloudHostname: String? = null
+    private var pcloudUid: String? = null
+    private var pcloudLocationId: String? = null
+    var pcloudSignedIn by mutableStateOf(false)
+        private set
+    var pcloudOAuthPending by mutableStateOf(false)
+        private set
+    var pcloudFolderStack by mutableStateOf<List<PcloudFolderPath>>(emptyList())
+        private set
+    var pcloudFolders by mutableStateOf<List<PcloudFolder>>(emptyList())
+        private set
     var closed = false
         private set
     var providers by mutableStateOf<List<Pair<String, String>>>(emptyList())
@@ -64,7 +90,7 @@ internal class SourceSetupConnection(private val model: RufinConnection, val sou
                 val runtime = service.runtime.value?.getOrThrow() ?: return@launch
                 val setup = runtime.source()
                 bridge = setup
-                providers = listOf("local" to "Local", "jellyfin" to "Jellyfin", "emby" to "Emby", "plex" to "Plex", "navidrome" to "Navidrome", "subsonic" to "OpenSubsonic", "webdav" to "WebDAV", "smb" to "SMB / Samba").map { (kind, title) -> kind to translate(title) }
+                providers = listOf("local" to "Local", "jellyfin" to "Jellyfin", "emby" to "Emby", "plex" to "Plex", "navidrome" to "Navidrome", "subsonic" to "OpenSubsonic", "webdav" to "WebDAV", "smb" to "SMB / Samba", "pcloud" to "pCloud").map { (kind, title) -> kind to translate(title) }
                 sourceId?.let { form.load(withContext(Dispatchers.IO) { setup.editable(it) } ?: error(translate("Source is no longer available"))) }
                 ready = true
                 // Where the network needs no prompt, the list opens with what is on it.
@@ -134,6 +160,147 @@ internal class SourceSetupConnection(private val model: RufinConnection, val sou
         auth = null
         code = null; browserUrl = null; authorized = false; choosingProfiles = false
         choices = emptyList(); profiles = emptyList(); working = false
+        pcloudOAuthState = null
+        pcloudOAuthPending = false
+        pcloudAccessToken = null
+        pcloudHostname = null
+        pcloudSignedIn = false
+        pcloudUid = null; pcloudLocationId = null
+        pcloudFolderStack = emptyList(); pcloudFolders = emptyList()
+    }
+
+    /** Starts pCloud's implicit OAuth flow; its one-time state is checked before accepting the fragment token. */
+    fun pcloudLogin(openBrowser: (String) -> Unit) {
+        val stateBytes = ByteArray(32).also(SecureRandom()::nextBytes)
+        val state = Base64.encodeToString(stateBytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        pcloudOAuthState = state
+        pcloudOAuthPending = true
+        pcloudAccessToken = null
+        pcloudSignedIn = false
+        pcloudUid = null; pcloudLocationId = null
+        pcloudFolderStack = emptyList(); pcloudFolders = emptyList()
+        val redirect = Uri.Builder().scheme("pcloud-oauth").authority(BuildConfig.APPLICATION_ID).build().toString()
+        val url = Uri.parse("https://my.pcloud.com/oauth2/authorize").buildUpon()
+            .appendQueryParameter("client_id", "XkMKuQQEJCF")
+            .appendQueryParameter("response_type", "token")
+            .appendQueryParameter("redirect_uri", redirect)
+            .appendQueryParameter("state", state)
+            .build().toString()
+        failure = null
+        browserUrl = url
+        try { openBrowser(url) } catch (error: Exception) {
+            pcloudOAuthState = null; pcloudOAuthPending = false; browserUrl = null; reportError(error)
+        }
+    }
+
+    /** Accepts only the registered app callback and a fragment carrying the exact outstanding state. */
+    fun handlePcloudCallback(uri: Uri?) {
+        val expectedState = pcloudOAuthState ?: return
+        if (uri == null || uri.scheme != "pcloud-oauth" || uri.host != BuildConfig.APPLICATION_ID ||
+            uri.port != -1 || !uri.path.isNullOrEmpty() || uri.query != null || uri.encodedFragment.isNullOrEmpty()) {
+            pcloudOAuthState = null
+            pcloudOAuthPending = false
+            browserUrl = null
+            failure = translate("pCloud sign-in could not be verified")
+            return
+        }
+        val fragment = Uri.parse("https://oauth-callback.invalid/?${uri.encodedFragment}")
+        val receivedState = fragment.getQueryParameter("state").orEmpty()
+        if (!MessageDigest.isEqual(expectedState.toByteArray(Charsets.UTF_8), receivedState.toByteArray(Charsets.UTF_8))) {
+            pcloudOAuthState = null
+            pcloudOAuthPending = false
+            browserUrl = null
+            failure = translate("pCloud sign-in could not be verified")
+            return
+        }
+        pcloudOAuthState = null
+        pcloudOAuthPending = false
+        browserUrl = null
+        val token = fragment.getQueryParameter("access_token").orEmpty()
+        val hostname = fragment.getQueryParameter("hostname").orEmpty()
+        val uid = fragment.getQueryParameter("uid").orEmpty()
+        val locationId = fragment.getQueryParameter("locationid").orEmpty()
+        if (token.isBlank() || hostname !in PCLOUD_API_HOSTS || uid.isBlank() || locationId.isBlank()) {
+            failure = translate("pCloud sign-in response was incomplete")
+            return
+        }
+        pcloudAccessToken = token
+        pcloudSignedIn = true
+        pcloudHostname = hostname
+        pcloudUid = uid
+        pcloudLocationId = locationId
+        form.url = "pcloud://$hostname/"
+        showPcloudFolders()
+    }
+
+    fun showPcloudFolders() = run {
+        val token = pcloudAccessToken ?: error(translate("Sign in to pCloud first"))
+        val host = pcloudHostname ?: error(translate("Sign in to pCloud first"))
+        val root = PcloudFolderPath(0L, "/")
+        val folders = withContext(Dispatchers.IO) { listPcloudFolders(host, token, root.folderId, root.path) }
+        pcloudFolderStack = listOf(root)
+        pcloudFolders = folders
+    }
+
+    fun openPcloudFolder(folder: PcloudFolder) = run {
+        val token = pcloudAccessToken ?: error(translate("Sign in to pCloud first"))
+        val host = pcloudHostname ?: error(translate("Sign in to pCloud first"))
+        val folders = withContext(Dispatchers.IO) { listPcloudFolders(host, token, folder.folderId, folder.path) }
+        pcloudFolderStack = pcloudFolderStack + PcloudFolderPath(folder.folderId, folder.path)
+        pcloudFolders = folders
+    }
+
+    fun upPcloudFolder() = run {
+        val stack = pcloudFolderStack
+        if (stack.size > 1) {
+            val parent = stack[stack.lastIndex - 1]
+            val token = pcloudAccessToken ?: error(translate("Sign in to pCloud first"))
+            val host = pcloudHostname ?: error(translate("Sign in to pCloud first"))
+            val folders = withContext(Dispatchers.IO) { listPcloudFolders(host, token, parent.folderId, parent.path) }
+            pcloudFolderStack = stack.dropLast(1)
+            pcloudFolders = folders
+        }
+    }
+
+    private fun listPcloudFolders(hostname: String, token: String, folderId: Long, parentPath: String): List<PcloudFolder> {
+        require(hostname in PCLOUD_API_HOSTS) { translate("pCloud server is not allowed") }
+        val connection = URL("https://$hostname/listfolder").openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 20_000
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+            fun encode(value: String) = URLEncoder.encode(value, Charsets.UTF_8.name())
+            val request = "folderid=$folderId&access_token=${encode(token)}"
+            connection.outputStream.use { it.write(request.toByteArray(Charsets.UTF_8)) }
+            if (connection.responseCode !in 200..299) error(translate("Could not load pCloud folders"))
+            val response = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val json = JSONObject(response)
+            if (json.optInt("result", -1) != 0) error(translate("Could not load pCloud folders"))
+            val contents = json.optJSONObject("metadata")?.optJSONArray("contents") ?: return emptyList()
+            return (0 until contents.length()).mapNotNull { index ->
+                val item = contents.optJSONObject(index) ?: return@mapNotNull null
+                if (!item.optBoolean("isfolder")) return@mapNotNull null
+                val name = item.optString("name").takeIf(String::isNotBlank) ?: return@mapNotNull null
+                val id = item.optLong("folderid", -1L).takeIf { it >= 0L } ?: return@mapNotNull null
+                val rawPath = item.optString("path").takeIf(String::isNotBlank)
+                    ?: if (parentPath == "/") name else "${parentPath.trimEnd('/')}/$name"
+                val path = rawPath.trim('/').takeIf(String::isNotBlank) ?: return@mapNotNull null
+                PcloudFolder(name, path, id)
+            }.sortedBy { it.name.lowercase() }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (error.message == translate("Could not load pCloud folders")) throw error
+            throw IllegalStateException(translate("Could not load pCloud folders"))
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private companion object {
+        val PCLOUD_API_HOSTS = setOf("api.pcloud.com", "eapi.pcloud.com")
     }
     private fun authorize(method: SourceAuthorizationMethod, openBrowser: (String) -> Unit) = run {
         val setup = bridge ?: return@run
@@ -198,6 +365,22 @@ internal class SourceSetupConnection(private val model: RufinConnection, val sou
     fun submit(onSuccess: () -> Unit) = run {
         if (form.kind in setOf("jellyfin", "emby", "navidrome", "subsonic") && form.localUrl.isNotBlank()
             && !model.connectedService().requestLocalNetworkAccess()) error(translate("Local network permission was denied"))
+        if (form.kind == "pcloud") {
+            val token = pcloudAccessToken.orEmpty()
+            if (sourceId == null && token.isBlank()) error(translate("Sign in to pCloud first"))
+            val host = pcloudHostname ?: Uri.parse(form.url).host?.takeIf { it in PCLOUD_API_HOSTS }
+                ?: error(translate("Sign in to pCloud first"))
+            val settings = form.pcloudFileSettings(host)
+            (bridge ?: error(translate("Source setup is unavailable"))).savePcloud(sourceId, form.name.trim(), settings, token)
+            pcloudAccessToken = null
+            pcloudHostname = null
+            pcloudSignedIn = false
+            pcloudOAuthState = null
+            pcloudOAuthPending = false
+            pcloudUid = null; pcloudLocationId = null
+            onSuccess()
+            return@run
+        }
         val session = auth
         if (authorized && session != null) {
             val input = when (form.kind) {
@@ -228,5 +411,8 @@ internal class SourceSetupConnection(private val model: RufinConnection, val sou
         saved?.destroy()
         discoverySubscription?.destroy()
         bridge?.destroy()
+        pcloudAccessToken = null; pcloudOAuthState = null; pcloudHostname = null
+        pcloudSignedIn = false; pcloudOAuthPending = false
+        pcloudUid = null; pcloudLocationId = null
     }
 }

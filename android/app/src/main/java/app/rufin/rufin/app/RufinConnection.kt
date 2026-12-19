@@ -130,6 +130,8 @@ class RufinConnection(application: Application) : AndroidViewModel(application) 
         return sourceSetup!!
     }
     internal fun closeSourceSetup() { sourceSetup?.close(); sourceSetup = null; sourceSetupId = null }
+    /** An OAuth callback belongs only to the setup flow that opened the browser and holds its expected state. */
+    internal fun handlePcloudCallback(uri: Uri?) { sourceSetup?.handlePcloudCallback(uri) }
     /** Ends the first run's setup: what core held back from going online starts. */
     internal fun finishSetup() {
         val owner = sourceOwner ?: return

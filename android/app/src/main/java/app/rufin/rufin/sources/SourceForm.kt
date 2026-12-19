@@ -66,6 +66,17 @@ internal class SourceForm {
         username.trim(), domain.trim(), FileAuthentication.valueOf(fileAuth.uppercase()),
         trustInvalidCertificate, optional(certificate), encryptSmb)
 
+    val selectedPcloudFolders get() = lines(folders)
+
+    fun togglePcloudFolder(path: String) {
+        val selected = selectedPcloudFolders.toMutableSet()
+        if (!selected.add(path)) selected.remove(path)
+        folders = selected.sorted().joinToString("\n")
+    }
+
+    fun pcloudFileSettings(hostname: String) = FileSourceSettings("pcloud://$hostname/", emptyList(),
+        selectedPcloudFolders, emptyList(), "", "", FileAuthentication.BEARER, false, null, false)
+
     private fun fileHeaders() = headers.lineSequence().filter(String::isNotBlank).map { line ->
         val separator = line.indexOf(':')
         require(separator >= 0) { translate("One Name: Value header per line") }

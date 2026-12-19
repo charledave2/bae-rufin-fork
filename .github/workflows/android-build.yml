@@ -146,6 +146,15 @@ jobs:
         if: matrix.check == 'build' && github.event_name == 'workflow_dispatch' && inputs.release_tag == '' && inputs.nightly_version == ''
         run: android/gradlew -p android assembleStableRelease lintStableRelease
 
+      - name: Upload unsigned Android APK
+        if: matrix.check == 'build' && github.event_name == 'workflow_dispatch' && inputs.release_tag == '' && inputs.nightly_version == ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Rufin-android-apk
+          path: android/app/build/outputs/apk/stable/release/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Build signed Android release
         if: matrix.check == 'build' && (inputs.release_tag != '' || inputs.nightly_version != '')
         env:

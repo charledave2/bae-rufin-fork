@@ -554,6 +554,7 @@ pub fn source_kind_title(kind: &str) -> Option<&'static str> {
         SourceKind::Local => localization::msgid("Local"),
         SourceKind::Webdav => localization::msgid("WebDAV"),
         SourceKind::Smb => localization::msgid("SMB / Samba"),
+        SourceKind::Pcloud => localization::msgid("pCloud"),
         SourceKind::Peer => localization::msgid("Rufin Connect"),
     })
 }
@@ -569,6 +570,7 @@ pub fn source_kind_icon_name(kind: &str) -> Option<&'static str> {
         SourceKind::Local => "app.rufin.rufin-symbolic",
         SourceKind::Webdav => "app.rufin.rufin.source.webdav",
         SourceKind::Smb => "app.rufin.rufin.source.smb",
+        SourceKind::Pcloud => "app.rufin.rufin.source.webdav",
         SourceKind::Peer => "rufin-phonelink-symbolic",
     })
 }

@@ -7,6 +7,7 @@ pub enum SourceKind {
     Local,
     Webdav,
     Smb,
+    Pcloud,
     Jellyfin,
     Emby,
     Plex,
@@ -17,10 +18,11 @@ pub enum SourceKind {
 }
 
 impl SourceKind {
-    const NAMES: [(Self, &'static str); 9] = [
+    const NAMES: [(Self, &'static str); 10] = [
         (Self::Local, "local"),
         (Self::Webdav, "webdav"),
         (Self::Smb, "smb"),
+        (Self::Pcloud, "pcloud"),
         (Self::Jellyfin, "jellyfin"),
         (Self::Emby, "emby"),
         (Self::Plex, "plex"),
@@ -45,7 +47,7 @@ impl SourceKind {
 
     /// Rufin reads the files itself, so albums come from tags and plays from Rufin's listens.
     pub fn file_library(self) -> bool {
-        matches!(self, Self::Local | Self::Webdav | Self::Smb)
+        matches!(self, Self::Local | Self::Webdav | Self::Smb | Self::Pcloud)
     }
 
     /// The SQL condition that `column` holds the kind of a file library.

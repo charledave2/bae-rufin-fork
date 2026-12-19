@@ -1140,6 +1140,13 @@ impl Source {
             } => {
                 crate::file::remote::connect(source_id, "webdav", name, settings, credentials).await
             }
+            SourceSetup::PCloud {
+                name,
+                settings,
+                credentials,
+            } => {
+                crate::file::remote::connect(source_id, "pcloud", name, settings, credentials).await
+            }
             SourceSetup::Smb {
                 name,
                 settings,
@@ -1276,10 +1283,9 @@ impl Source {
     ) -> SourceResult<Self> {
         let implementation = match configuration.kind.as_str() {
             "plex" => Implementation::Plex(crate::plex::open(&configuration, credential)?),
-            "smb" | "webdav" => Implementation::Files(crate::file::remote::FileSource::open(
-                &configuration,
-                credential,
-            )?),
+            "smb" | "webdav" | "pcloud" => Implementation::Files(
+                crate::file::remote::FileSource::open(&configuration, credential)?,
+            ),
             crate::file::local::LOCAL_SOURCE_ID => Implementation::Local(
                 crate::file::local::LocalSource::from_configuration(&configuration)?,
             ),

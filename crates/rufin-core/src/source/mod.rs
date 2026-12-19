@@ -4928,6 +4928,49 @@ impl SourceOwner {
         .map_err(|error| SourceError::Other(error.to_string()))?
         .map_err(SourceError::Other)
     }
+    /// Saves a native pCloud file source; its access token is held only in the credential store.
+    pub async fn save_pcloud(
+        &self,
+        source_id: Option<SourceId>,
+        name: String,
+        settings: sources::FileSourceSettings,
+        access_token: String,
+    ) -> sources::SourceResult<()> {
+        if source_id.is_none() && access_token.is_empty() {
+            return Err(SourceError::InvalidConfig(
+                "Sign in to pCloud before connecting".into(),
+            ));
+        }
+        if let Some(source_id) = source_id {
+            self.update_source(SourceSettingsChange::Files {
+                source_id,
+                name,
+                settings,
+                credentials: sources::FileCredentialsEdit {
+                    secret: (!access_token.is_empty()).then_some(access_token),
+                    headers: None,
+                },
+            })
+            .recv()
+            .await
+            .map_err(|error| SourceError::Other(error.to_string()))?
+            .map_err(SourceError::Other)
+        } else {
+            self.configure_source(SourceSetup::PCloud {
+                name,
+                settings,
+                credentials: sources::FileCredentials {
+                    secret: access_token,
+                    headers: Vec::new(),
+                },
+            })
+            .recv()
+            .await
+            .map_err(|error| SourceError::Other(error.to_string()))?
+            .map(|_| ())
+            .map_err(SourceError::Other)
+        }
+    }
     /// Renames another device's Local source on this device.
     pub async fn save_peer(&self, source_id: SourceId, name: String) -> sources::SourceResult<()> {
         self.update_source(SourceSettingsChange::Peer { source_id, name })

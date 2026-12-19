@@ -57,6 +57,11 @@ class RufinActivity : ComponentActivity() {
         connection.room.offer(link.toString())
     }
 
+    /** Hands pCloud's fragment-only implicit OAuth callback to the in-memory source setup session. */
+    private fun offerPcloudOAuth(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_VIEW) connection.handlePcloudCallback(intent.data)
+    }
+
     /** A spoken "play … on Rufin" opened the app. */
     private fun playFromSearch(intent: Intent?) {
         if (intent?.action != android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) return
@@ -83,14 +88,16 @@ class RufinActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         offerRoom(intent)
+        offerPcloudOAuth(intent)
         playFromSearch(intent)
         openPlace(intent)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) { offerRoom(intent); playFromSearch(intent); openPlace(intent) }
+        if (savedInstanceState == null) { offerRoom(intent); offerPcloudOAuth(intent); playFromSearch(intent); openPlace(intent) }
         val model = connection
         val content = androidx.compose.ui.platform.ComposeView(this)
         setContentView(KeyRoot(this).apply { key = ::shortcutKey; addView(content) })

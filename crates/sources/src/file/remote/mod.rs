@@ -284,6 +284,10 @@ impl FileSourceSettings {
                         })
                 }
                 "webdav" => matches!(url.scheme(), "http" | "https"),
+                "pcloud" => {
+                    url.scheme() == "pcloud"
+                        && matches!(url.host_str(), Some("api.pcloud.com" | "eapi.pcloud.com"))
+                }
                 _ => false,
             };
             if !valid {
@@ -306,6 +310,11 @@ impl FileSourceSettings {
         if kind == "smb" && self.authentication == FileAuthentication::Bearer {
             return Err(SourceError::InvalidConfig(
                 "SMB uses a username/password or guest access".into(),
+            ));
+        }
+        if kind == "pcloud" && self.authentication != FileAuthentication::Bearer {
+            return Err(SourceError::InvalidConfig(
+                "pCloud requires OAuth Bearer authentication".into(),
             ));
         }
         Ok(())
@@ -582,6 +591,22 @@ impl FileSource {
             .with_root(parts[1..].join("/"))
             .await?;
             Ok(FileInput::Smb(Arc::new(client)))
+        } else if self.kind == "pcloud" {
+            if settings.authentication != FileAuthentication::Bearer {
+                return Err(SourceError::InvalidConfig(
+                    "pCloud requires OAuth Bearer authentication".into(),
+                ));
+            }
+            let client = WebDavClient::pcloud(
+                url.host_str().ok_or(SourceError::NotFound)?,
+                credentials.secret.clone(),
+            )?;
+            if !client.stat(client.root()).await?.directory {
+                return Err(SourceError::InvalidConfig(
+                    "The pCloud root must identify a folder".into(),
+                ));
+            }
+            Ok(FileInput::WebDav(Arc::new(client)))
         } else {
             let authentication = match settings.authentication {
                 FileAuthentication::Anonymous => Authentication::Anonymous,
