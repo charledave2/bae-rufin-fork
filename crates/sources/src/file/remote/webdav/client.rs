@@ -497,11 +497,11 @@ impl WebDavClient {
                 .find(|host| valid_pcloud_content_host(host))
                 .ok_or_else(|| SourceError::Other("pCloud returned no valid stream host".into()))?;
             let target = if link.path.starts_with("https://") {
-                Url::parse(&link.path).map_err(network_error)?
+                Url::parse(&link.path).map_err(|error| SourceError::Other(error.to_string()))?
             } else {
                 Url::parse(&format!("https://{host}/"))
                     .and_then(|base| base.join(&link.path))
-                    .map_err(network_error)?
+                    .map_err(|error| SourceError::Other(error.to_string()))?
             };
             if target.scheme() != "https"
                 || target
