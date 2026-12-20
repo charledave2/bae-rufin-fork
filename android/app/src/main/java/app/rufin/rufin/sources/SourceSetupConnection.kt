@@ -216,18 +216,22 @@ internal class SourceSetupConnection(private val model: RufinConnection, val sou
         pcloudOAuthPending = false
         browserUrl = null
         val token = fragment.getQueryParameter("access_token").orEmpty()
-        val hostname = fragment.getQueryParameter("hostname").orEmpty()
-        val uid = fragment.getQueryParameter("uid").orEmpty()
+        val requestedHost = fragment.getQueryParameter("hostname").orEmpty().lowercase()
         val locationId = fragment.getQueryParameter("locationid").orEmpty()
-        if (token.isBlank() || hostname !in PCLOUD_API_HOSTS || uid.isBlank() || locationId.isBlank()) {
+        val hostname = requestedHost.takeIf { it in PCLOUD_API_HOSTS } ?: when (locationId) {
+            "1" -> "api.pcloud.com"
+            "2" -> "eapi.pcloud.com"
+            else -> null
+        }
+        if (token.isBlank() || hostname == null) {
             failure = translate("pCloud sign-in response was incomplete")
             return
         }
         pcloudAccessToken = token
         pcloudSignedIn = true
         pcloudHostname = hostname
-        pcloudUid = uid
-        pcloudLocationId = locationId
+        pcloudUid = fragment.getQueryParameter("uid")?.takeIf(String::isNotBlank)
+        pcloudLocationId = locationId.takeIf(String::isNotBlank)
         form.url = "pcloud://$hostname/"
         showPcloudFolders()
     }
