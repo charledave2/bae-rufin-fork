@@ -93,6 +93,62 @@ mod pcloud_tests {
     }
 
     #[tokio::test]
+    async fn pcloud_uses_root_folder_id_for_root_stat_and_listing() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/listfolder"))
+            .and(query_param("folderid", "0"))
+            .and(header("authorization", "Bearer test-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "result": 0,
+                "metadata": {
+                    "name": "/",
+                    "isfolder": true,
+                    "folderid": 0,
+                    "contents": [{"name": "Music", "isfolder": true, "folderid": 42}]
+                }
+            })))
+            .expect(2)
+            .mount(&server)
+            .await;
+
+        let mut client = WebDavClient::new(
+            Url::parse("https://pcloud.invalid/").unwrap(),
+            Authentication::Anonymous,
+            HeaderMap::new(),
+            false,
+            None,
+        )
+        .unwrap();
+        client.pcloud = Some(PCloudApi {
+            base_url: Url::parse(&format!("{}/", server.uri())).unwrap(),
+            token: "test-token".into(),
+        });
+
+        let root = client.root().clone();
+        let mut root_entry = None;
+        client
+            .list(&root, 0, |entry| {
+                root_entry = Some(entry);
+                std::future::ready(Ok(()))
+            })
+            .await
+            .unwrap();
+        assert!(root_entry.unwrap().directory);
+
+        let mut entries = Vec::new();
+        client
+            .list(&root, 1, |entry| {
+                entries.push(entry);
+                std::future::ready(Ok(()))
+            })
+            .await
+            .unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].native_id.as_deref(), Some("pcloud:42"));
+    }
+
+    #[tokio::test]
     async fn pcloud_requests_an_authenticated_download_link() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
@@ -364,7 +420,10 @@ impl WebDavClient {
     ) -> SourceResult<()> {
         if self.pcloud.is_some() {
             let path = self.pcloud_path(url)?;
-            let response = if depth == 0 {
+            // pCloud full paths must not have a trailing slash; identify the root by its stable ID.
+            let response = if path == "/" {
+                self.pcloud_request("listfolder", &path).await?
+            } else if depth == 0 {
                 self.pcloud_request("stat", &path).await?
             } else {
                 self.pcloud_request("listfolder", &path).await?
@@ -566,14 +625,13 @@ impl WebDavClient {
             .base_url
             .join(method)
             .map_err(|error| SourceError::Other(error.to_string()))?;
-        let response = self
-            .http
-            .get(endpoint)
-            .query(&[("path", path)])
-            .bearer_auth(&api.token)
-            .send()
-            .await
-            .map_err(network_error)?;
+        let request = self.http.get(endpoint).bearer_auth(&api.token);
+        let request = if method == "listfolder" && path == "/" {
+            request.query(&[("folderid", "0")])
+        } else {
+            request.query(&[("path", path)])
+        };
+        let response = request.send().await.map_err(network_error)?;
         if !response.status().is_success() {
             return Err(map_status(response.status(), "pCloud API request failed"));
         }
