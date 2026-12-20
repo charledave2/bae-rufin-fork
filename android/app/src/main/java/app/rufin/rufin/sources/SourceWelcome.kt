@@ -101,12 +101,14 @@ internal fun SourceChoices(model: RufinConnection, setup: SourceSetupConnection,
             }
         } }
         item { SettingsGroup(translate("Add Manually")) {
-            setup.providers.chunked(2).forEach { pair -> Row {
+            setup.providers.filterNot { it.first == "pcloud" }.chunked(2).forEach { pair -> Row {
                 pair.forEach { provider ->
                     SettingsRow(provider.second, leading = { SourceIcon(provider.first, Modifier.size(24.dp)) }, titleLines = 1,
                         modifier = Modifier.weight(1f).clickable { setup.selectProvider(provider.first) })
                 }
             } }
+            SettingsRow(translate("pCloud"), leading = { SourceIcon("pcloud", Modifier.size(24.dp)) }, titleLines = 1,
+                modifier = Modifier.fillMaxWidth().clickable { setup.selectProvider("pcloud") })
         } }
         if (welcome != null && picker) item { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             TextButton(welcome.importBackup) { Text(translate("Import Backup")) }
