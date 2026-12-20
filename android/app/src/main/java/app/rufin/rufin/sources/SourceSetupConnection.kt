@@ -195,7 +195,7 @@ internal class SourceSetupConnection(private val model: RufinConnection, val sou
     /** Accepts only the registered app callback and a fragment carrying the exact outstanding state. */
     fun handlePcloudCallback(uri: Uri?) {
         val expectedState = pcloudOAuthState ?: return
-        if (uri == null || uri.scheme != PCLOUD_OAUTH_SCHEME || uri.host != PCLOUD_OAUTH_HOST ||
+        if (uri == null || uri.scheme?.equals(PCLOUD_OAUTH_SCHEME, ignoreCase = true) != true || uri.host != PCLOUD_OAUTH_HOST ||
             uri.port != -1 || !uri.path.isNullOrEmpty() || uri.query != null || uri.encodedFragment.isNullOrEmpty()) {
             pcloudOAuthState = null
             pcloudOAuthPending = false
