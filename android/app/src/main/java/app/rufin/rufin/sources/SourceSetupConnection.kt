@@ -5,7 +5,6 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.runtime.*
 import androidx.lifecycle.viewModelScope
 import app.rufin.rufin.app.RufinConnection
-import app.rufin.rufin.BuildConfig
 import app.rufin.rufin.core.*
 import app.rufin.rufin.shared.rufin_core.*
 import app.rufin.rufin.shared.sources.*
@@ -179,7 +178,7 @@ internal class SourceSetupConnection(private val model: RufinConnection, val sou
         pcloudSignedIn = false
         pcloudUid = null; pcloudLocationId = null
         pcloudFolderStack = emptyList(); pcloudFolders = emptyList()
-        val redirect = Uri.Builder().scheme("pcloud-oauth").authority(BuildConfig.APPLICATION_ID).build().toString()
+        val redirect = Uri.Builder().scheme(PCLOUD_OAUTH_SCHEME).authority(PCLOUD_OAUTH_HOST).build().toString()
         val url = Uri.parse("https://my.pcloud.com/oauth2/authorize").buildUpon()
             .appendQueryParameter("client_id", "XkMKuQQEJCF")
             .appendQueryParameter("response_type", "token")
@@ -196,7 +195,7 @@ internal class SourceSetupConnection(private val model: RufinConnection, val sou
     /** Accepts only the registered app callback and a fragment carrying the exact outstanding state. */
     fun handlePcloudCallback(uri: Uri?) {
         val expectedState = pcloudOAuthState ?: return
-        if (uri == null || uri.scheme != "pcloud-oauth" || uri.host != BuildConfig.APPLICATION_ID ||
+        if (uri == null || uri.scheme != PCLOUD_OAUTH_SCHEME || uri.host != PCLOUD_OAUTH_HOST ||
             uri.port != -1 || !uri.path.isNullOrEmpty() || uri.query != null || uri.encodedFragment.isNullOrEmpty()) {
             pcloudOAuthState = null
             pcloudOAuthPending = false
@@ -301,6 +300,8 @@ internal class SourceSetupConnection(private val model: RufinConnection, val sou
 
     private companion object {
         val PCLOUD_API_HOSTS = setOf("api.pcloud.com", "eapi.pcloud.com")
+        const val PCLOUD_OAUTH_SCHEME = "pclsdk-w-XkMKuQQEJCF"
+        const val PCLOUD_OAUTH_HOST = "oauth2redirect"
     }
     private fun authorize(method: SourceAuthorizationMethod, openBrowser: (String) -> Unit) = run {
         val setup = bridge ?: return@run

@@ -83,13 +83,13 @@
                 <data android:path="/room/" />
             </intent-filter>
         </activity-alias>
-        <!-- pCloud returns its implicit OAuth result in the URI fragment. The alias registers one callback authority per app flavor. -->
+        <!-- pCloud returns its implicit OAuth result in the fragment; the callback matches its app-key URI format. -->
         <activity-alias android:name=".PcloudOAuthActivity" android:targetActivity=".RufinActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="pcloud-oauth" android:host="${applicationId}" />
+                <data android:scheme="pclsdk-w-XkMKuQQEJCF" android:host="oauth2redirect" />
             </intent-filter>
         </activity-alias>
         <!-- A spoken "play … on Rufin" plays what a search for it finds first. -->
