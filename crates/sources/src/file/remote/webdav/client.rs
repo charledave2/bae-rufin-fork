@@ -813,6 +813,42 @@ impl WebDavClient {
         body: Body<'_>,
     ) -> SourceResult<Response> {
         self.resolve_href(&self.root, url.as_str())?;
+        if self.pcloud.is_some() {
+            if !matches!(method, Method::GET | Method::HEAD) || !matches!(body, Body::Empty) {
+                return Err(SourceError::InvalidRequest("pCloud source is read-only"));
+            }
+            let path = self.pcloud_path(url)?;
+            let link = self.pcloud_stream_link(&path).await?;
+            let host = link
+                .hosts
+                .iter()
+                .find(|host| valid_pcloud_content_host(host))
+                .ok_or_else(|| SourceError::Other("pCloud returned no valid stream host".into()))?;
+            let target = if link.path.starts_with("https://") {
+                Url::parse(&link.path).map_err(|error| SourceError::Other(error.to_string()))?
+            } else {
+                Url::parse(&format!("https://{host}/"))
+                    .and_then(|base| base.join(&link.path))
+                    .map_err(|error| SourceError::Other(error.to_string()))?
+            };
+            if target.scheme() != "https"
+                || target.host_str().is_none_or(|host| !valid_pcloud_content_host(host))
+                || !target.username().is_empty()
+                || target.password().is_some()
+            {
+                return Err(SourceError::Other("pCloud returned an unsafe stream URL".into()));
+            }
+            // Forward range conditions, never API credentials, to the content server.
+            let mut content_headers = HeaderMap::new();
+            content_headers.insert(header::ACCEPT_ENCODING, HeaderValue::from_static("identity"));
+            for name in [header::RANGE, header::IF_RANGE] {
+                if let Some(value) = headers.get(&name) {
+                    content_headers.insert(name, value.clone());
+                }
+            }
+            return self.http.request(method, target).headers(content_headers)
+                .send().await.map_err(network_error);
+        }
         for attempt in 0..2 {
             let mut request = self
                 .http
